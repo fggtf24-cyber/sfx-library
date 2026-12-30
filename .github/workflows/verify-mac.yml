@@ -2,6 +2,13 @@ name: Verify macOS release
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: Apple Silicon test system
+        type: choice
+        options:
+          - macos-15
+          - macos-26
+        default: macos-15
       version:
         description: Release version without v
         required: true
@@ -16,7 +23,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner == 'macos-26' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 8
     env:
       VERSION: ${{ inputs.version }}
