@@ -51,4 +51,29 @@ jobs:
         run: |
           "$EXE" --smoke || { cat build/smoke-result.json || true; exit 1; }
           cat build/smoke-result.json
-          python3 -c 'import json; ok,data=json.load(open("build/smoke-result.json")); assert ok and data["updates"] and data["isolated"]'
+          python3 -c 'import json; ok,data=json.load(open("build/smoke-result.json")); assert ok and data["updates"] and data["isolated"] and data["selection"]'
+      - name: Confirm automatic download from the archived 2.0.1 app
+        if: inputs.live
+        run: |
+          set -euo pipefail
+          mkdir old
+          curl -fLsS --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v2.0.1/SFXLibrary-2.0.1-mac-arm64.zip" -o old.zip
+          echo 'e3a5f2f50b42f3ea274589661fd5a3c07db970ec61bfcf0142a27fefddeff010  old.zip' | shasum -a 256 -c -
+          ditto -x -k old.zip old
+          old="$PWD/old/SFX Library.app/Contents/MacOS/SFX Library"
+          test "$("$old" --version)" = 2.0.1
+          "$old" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..90}; do
+            kill -0 "$pid"
+            for app in old/.sfx-update-*/"SFX Library.app"; do
+              if cmp -s "$EXE" "$app/Contents/MacOS/SFX Library" && codesign --verify --deep --strict "$app"; then
+                echo "2.0.1 automatically downloaded and unpacked $VERSION"
+                exit 0
+              fi
+            done
+            sleep 1
+          done
+          echo 'No verified automatic download in 90s' >&2
+          exit 1

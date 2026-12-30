@@ -1,9 +1,15 @@
 // App/drag icon: dark rounded tile with a blue waveform, as raw premultiplied BGRA pixels (no asset files).
 // node icon.js -> writes build/icon.png (256px, for the exe/installer)
-function drawIcon(S) {
+function drawIcon(S, windowsIcon = false) {
   const k = S / 48, R = 9 * k, buf = Buffer.alloc(S * S * 4);
-  const bars = [8, 14, 22, 28, 20, 32, 24, 16, 26, 12, 18, 10, 6];
-  const step = 3 * k, bw = 2 * k, x0 = (S - bars.length * step + (step - bw)) / 2;
+  const compact = windowsIcon && S < 40;
+  const bars = compact && S === 16 ? [10, 20, 14, 32, 22, 26, 10]
+    : compact && S === 20 ? [8, 16, 24, 16, 32, 20, 26, 14, 8]
+    : compact && S === 24 ? [8, 14, 24, 18, 32, 24, 16, 26, 12, 18, 8]
+    : [8, 14, 22, 28, 20, 32, 24, 16, 26, 12, 18, 10, 6];
+  const step = compact ? 2 : 3 * k, bw = compact ? 1 : 2 * k;
+  const left = (S - bars.length * step + (step - bw)) / 2;
+  const x0 = compact ? Math.floor(left) : left;
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const dx = Math.max(R - x, 0, x - (S - 1 - R)), dy = Math.max(R - y, 0, y - (S - 1 - R));
     const d = Math.hypot(dx, dy);
@@ -41,11 +47,21 @@ if (require.main === module) {
   fs.mkdirSync(path.join(__dirname, 'build'), { recursive: true });
   const png = toPng(drawIcon(256), 256);
   fs.writeFileSync(path.join(__dirname, 'build', 'icon.png'), png);
-  const ico = Buffer.alloc(22);
-  ico.writeUInt16LE(1, 2); ico.writeUInt16LE(1, 4);
-  ico.writeUInt16LE(1, 10); ico.writeUInt16LE(32, 12);
-  ico.writeUInt32LE(png.length, 14); ico.writeUInt32LE(22, 18);
-  fs.writeFileSync(path.join(__dirname, 'build', 'icon.ico'), Buffer.concat([ico, png]));
+  // Keep the waveform legible in a 16px caption at common Windows DPI scales.
+  const winSizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+  const ico = Buffer.alloc(6 + 16 * winSizes.length);
+  ico.writeUInt16LE(1, 2); ico.writeUInt16LE(winSizes.length, 4);
+  let offset = ico.length;
+  const frames = winSizes.map((size, index) => {
+    const data = size === 256 ? png : toPng(drawIcon(size, true), size);
+    const p = 6 + 16 * index;
+    ico[p] = ico[p+1] = size === 256 ? 0 : size;
+    ico.writeUInt16LE(1, p+4); ico.writeUInt16LE(32, p+6);
+    ico.writeUInt32LE(data.length, p+8); ico.writeUInt32LE(offset, p+12);
+    offset += data.length;
+    return data;
+  });
+  fs.writeFileSync(path.join(__dirname, 'build', 'icon.ico'), Buffer.concat([ico, ...frames]));
   // ICNS supports PNG images at multiple resolutions, including the Retina sizes.
   const record = (type, data) => {
     const header = Buffer.alloc(8);

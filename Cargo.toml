@@ -1,6 +1,6 @@
 [package]
 name = "sfx-library"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 publish = false
 
@@ -26,7 +26,7 @@ wry = "0.58"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = {version = "0.62", features = ["Win32_System_Com"]}
+windows = {version = "0.62", features = ["Win32_System_Com", "Win32_UI_WindowsAndMessaging"]}
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

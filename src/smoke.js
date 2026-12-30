@@ -1,6 +1,68 @@
 
 (() => {
   function done(ok, data) { window.ipc.postMessage(JSON.stringify({id:0,cmd:'test',args:[ok,data]})); }
+  async function checkSelection() {
+    const audio=ws.getMediaElement();
+    audio.muted=true;
+    setLoop(false);
+    const wrapper=ws.getWrapper();
+    const rect=wrapper.getBoundingClientRect();
+    const mouse=(node,type,fraction)=>node.dispatchEvent(new MouseEvent(type,{
+      bubbles:true, composed:true, cancelable:true,
+      clientX:rect.left+fraction*rect.width, clientY:rect.top+rect.height/2
+    }));
+    const space=()=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:' ',code:'Space',bubbles:true,cancelable:true}));
+    const drag=async (target,from,to)=>{
+      for (const [type,x] of [['pointerdown',from],['pointermove',to],['pointerup',to]]) {
+        target.dispatchEvent(new PointerEvent(type,{bubbles:true,composed:true,cancelable:true,pointerType:'mouse',
+          pointerId:12,button:0,buttons:type==='pointerup'?0:1,clientX:rect.left+x*rect.width,clientY:rect.top+rect.height/2}));
+      }
+      await new Promise(r=>setTimeout(r,40));
+    };
+    await drag(wrapper,0.1,0.8);
+    const selection=region;
+    if(!selection || Math.abs(selection.start-0.1)>0.01 || Math.abs(selection.end-0.8)>0.02)throw Error('draw selection '+[selection?.start,selection?.end]);
+    const grip=selection.element.lastElementChild;
+    for(let i=0;i<30&&!grip.isConnected;i++)await new Promise(r=>setTimeout(r,20));
+    if(!grip.isConnected)throw Error('selection missing from waveform '+rect.width);
+    await drag(selection.element.querySelector('[part~="region-handle-right"]'),0.8,0.9);
+    const {start,end}=selection;
+    if(Math.abs(end-0.9)>0.02 || Math.abs(start-0.1)>0.01)throw Error('resize selection '+[start,end]);
+    if(!grip.draggable || getComputedStyle(grip).cursor==='grab')throw Error('selection cursor');
+    const originalPlay=ws.play, originalDrag=api.drag;
+    const plays=[];
+    let payload;
+    ws.play=function(...args){plays.push(args);return originalPlay.apply(this,args)};
+    api.drag=args=>{payload=args};
+    try {
+      mouse(grip,'click',0.35);
+      if(ws.isPlaying() || Math.abs(ws.getCurrentTime()-0.35)>0.01)throw Error('seek on pause '+ws.getCurrentTime());
+      space();
+      if(Math.abs(plays[0][0]-0.35)>0.01 || plays[0][1]!==end)throw Error('space from selection '+JSON.stringify(plays));
+      for(let i=0;i<50&&!ws.isPlaying();i++)await new Promise(r=>setTimeout(r,20));
+      if(!ws.isPlaying())throw Error('audio did not start');
+      mouse(grip,'click',0.55);
+      if(plays.length!==2 || Math.abs(plays[1][0]-0.55)>0.01 || plays[1][1]!==end)throw Error('seek while playing '+JSON.stringify(plays));
+      space();
+      if(ws.isPlaying())throw Error('pause');
+      const paused=ws.getCurrentTime();
+      document.getElementById('play').click();
+      if(Math.abs(plays[2][0]-paused)>0.01 || plays[2][1]!==end)throw Error('resume');
+      ws.pause();
+      mouse(grip,'dragstart',0.45);
+      if(region!==selection || payload?.start!==start || payload?.end!==end)throw Error('drag clip bounds');
+      mouse(grip,'dblclick',0.45);
+      if(region || regionMem.has(cur.id))throw Error('clear selection '+[grip.isConnected,!!region,regionMem.has(cur.id)]);
+      selectAll();
+      mouse(region.element.lastElementChild,'click',0.65);
+      if(Math.abs(ws.getCurrentTime()-0.65)>0.01)throw Error('seek in full selection');
+      dragCur();
+      if(payload.start!==undefined || payload.paths[0]!==cur.path)throw Error('drag original');
+    } finally {
+      ws.play=originalPlay; api.drag=originalDrag;
+      clearSel(); ws.stop();
+    }
+  }
   window.addEventListener('error',e=>done(false,e.message+' '+e.lineno));
   document.addEventListener('DOMContentLoaded',async()=>{
     try {
@@ -17,6 +79,7 @@
       for(let i=0;i<100 && (!ws.getDuration()||ws.getMediaElement().readyState<1);i++)await new Promise(r=>setTimeout(r,80));
       const duration=ws.getDuration(), el=ws.getMediaElement();
       if(duration!==1||el.readyState<1)throw Error('audio '+duration+' '+el.readyState+' '+el.error?.message+' '+el.src+' '+document.querySelector('#curName').textContent);
+      await checkSelection();
       const {rows:[f]}=await api.search({q:'rain roof'});
       await api.fav(f.id,1);
       const fav=await api.search({fav:true});
@@ -46,7 +109,7 @@
       await site.setAudioMuted(true);
       await site.remove();
       await new Promise(r=>setTimeout(r,1500));
-      done(true,{duration,ready:el.readyState,peak:nativeLevels.peak,points:nativeLevels.peaks.length,favorites:fav.total,rendered,isolated:true,updates:true});
+      done(true,{duration,ready:el.readyState,peak:nativeLevels.peak,points:nativeLevels.peaks.length,favorites:fav.total,rendered,isolated:true,updates:true,selection:true});
     } catch(e) { done(false,String(e)); }
   });
 })();

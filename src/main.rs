@@ -22,6 +22,48 @@ use tao::{
 };
 use wry::{WebContext, WebViewBuilder};
 
+fn app_window() -> Result<WindowBuilder> {
+    let builder = WindowBuilder::new();
+    #[cfg(windows)]
+    let builder = {
+        use tao::{
+            dpi::PhysicalSize,
+            platform::windows::{IconExtWindows, WindowBuilderExtWindows},
+            window::Icon,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        // winresource embeds the application icon as group 1. Windows requires
+        // explicit small and large icons for each native top-level window.
+        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
+        builder
+            .with_window_icon(Some(Icon::from_resource(
+                1,
+                Some(PhysicalSize::new(size, size)),
+            )?))
+            .with_taskbar_icon(Some(Icon::from_resource(
+                1,
+                Some(PhysicalSize::new(64, 64)),
+            )?))
+    };
+    Ok(builder)
+}
+
+#[cfg(windows)]
+fn check_window_icons(window: &tao::window::Window) -> Result<()> {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::{
+        Foundation::{HWND, WPARAM},
+        UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, SendMessageW, WM_GETICON},
+    };
+    let hwnd = HWND(window.hwnd() as _);
+    for kind in [ICON_SMALL, ICON_BIG] {
+        // The window belongs to this thread and is alive throughout the query.
+        let icon = unsafe { SendMessageW(hwnd, WM_GETICON, Some(WPARAM(kind as usize)), None) };
+        anyhow::ensure!(icon.0 != 0, "WM_GETICON({kind}) returned no icon");
+    }
+    Ok(())
+}
+
 type Proxy = EventLoopProxy<Event>;
 #[derive(Deserialize, Debug)]
 struct Call {
@@ -156,12 +198,16 @@ fn run() -> Result<()> {
         bridge.listen(proxy.clone())
     }
     let workers = worker::Workers::start(file.clone(), docs, c, proxy.clone(), bridge)?;
-    let window = WindowBuilder::new()
+    let window = app_window()?
         .with_title(concat!("SFX Library  ·  ", env!("CARGO_PKG_VERSION")))
         .with_visible(!smoke)
         .with_inner_size(LogicalSize::new(1340., 820.))
         .with_min_inner_size(LogicalSize::new(960., 600.))
         .build(&event_loop)?;
+    #[cfg(windows)]
+    if smoke {
+        check_window_icons(&window)?;
+    }
     let mut ctx = WebContext::new(Some(home.join("WebView")));
     let mut remote_ctx = WebContext::new(Some(home.join("Sites")));
     let mut tabs = sites::Sites::default();

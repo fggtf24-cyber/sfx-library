@@ -19,7 +19,7 @@ const DICT = {
     description: 'Описание', category: 'Категория', keywords: 'Ключевые слова', save: 'Сохранить', writeFiles: 'Записать в файлы', writeFilesTitle: 'Записать в BWF/iXML внутри WAV',
     removeLib: 'Убрать из списка (файлы не трогаем)', confirmRemove: 'Убрать библиотеку из индекса? Файлы на диске останутся.',
     scanErr: '{lib}: ошибка {error}', scanDone: '{lib}: {total} файлов', scanning: 'Сканирую {lib}: {done}/{total}', countOf: '{n} из {total}',
-    cantOpen: '{name} — не могу открыть ({msg})', grip: 'Тащи в DAW', mixed: 'разные значения',
+    cantOpen: '{name} — не могу открыть ({msg})', grip: 'Клик — выбрать точку воспроизведения. Перетащи фрагмент в DAW', mixed: 'разные значения',
     multiSel: 'Выбрано: {n}. Меняются только поля, которые правишь.', writing: 'Пишу в файлы…', errors: 'Ошибки: {list}',
     written: 'Записано в {n} файл(ов)', saved: 'Сохранено', update: 'Обновить до v{v} — перезапустить', wavOnly: 'только WAV',
     searchPh: 'rain heavy roof', sortBy: 'Сортировка', sortUsage: 'По частоте', sortName: 'По имени', sortDuration: 'По длительности', sortRecent: 'Недавние',
@@ -70,7 +70,7 @@ const DICT = {
     description: 'Description', category: 'Category', keywords: 'Keywords', save: 'Save', writeFiles: 'Write to files', writeFilesTitle: 'Write BWF/iXML into the WAV',
     removeLib: 'Remove from list (files stay on disk)', confirmRemove: 'Remove this library from the index? Files on disk stay.',
     scanErr: '{lib}: error {error}', scanDone: '{lib}: {total} files', scanning: 'Scanning {lib}: {done}/{total}', countOf: '{n} of {total}',
-    cantOpen: "{name} — can't open ({msg})", grip: 'Drag to DAW', mixed: 'multiple values',
+    cantOpen: "{name} — can't open ({msg})", grip: 'Click to seek. Drag the selection to your DAW', mixed: 'multiple values',
     multiSel: 'Selected: {n}. Only the fields you edit are changed.', writing: 'Writing files…', errors: 'Errors: {list}',
     written: 'Written to {n} file(s)', saved: 'Saved', update: 'Update to v{v} — restart', wavOnly: 'WAV only',
     searchPh: 'rain heavy roof', sortBy: 'Sort', sortUsage: 'Most used', sortName: 'Name', sortDuration: 'Duration', sortRecent: 'Recent',
@@ -433,7 +433,11 @@ function paintRegionInfo() {
   el.classList.add('show');
 }
 regions.on('region-update', () => { paintWave(); paintRegionInfo(); });
-regions.on('region-updated', r => { if (cur && r === region) regionMem.set(cur.id, { start: r.start, end: r.end }); });
+regions.on('region-updated', r => {
+  if (!cur || r !== region) return;
+  regionMem.set(cur.id, { start: r.start, end: r.end });
+  if (ws.isPlaying()) playSelection();
+});
 regions.on('region-removed', () => { paintWave(); paintRegionInfo(); });
 addEventListener('resize', () => region && paintWave());
 regions.on('region-created', r => {
@@ -443,11 +447,12 @@ regions.on('region-created', r => {
   const grip = document.createElement('div');
   grip.draggable = true;
   grip.title = t('grip');
-  grip.style.cssText = 'position:absolute;top:0;bottom:0;left:6px;right:6px;cursor:grab;';
+  grip.style.cssText = 'position:absolute;top:0;bottom:0;left:6px;right:6px;cursor:default;';
   grip.addEventListener('pointerdown', e => e.stopPropagation()); // don't start a new selection
-  grip.addEventListener('click', e => { e.stopPropagation(); r.play(true); });
+  grip.addEventListener('click', e => seekSelection(r, e));
   grip.addEventListener('dragstart', e => { e.preventDefault(); dragCur(); });
   r.element.appendChild(grip);
+  if (!ws.isPlaying()) ws.setTime(r.start);
   paintWave(); paintRegionInfo();
 });
 // Reset selection: double-click anywhere, or a plain click (no drag) outside the selection.
@@ -465,7 +470,21 @@ function dragCur() {
   api.drag(full ? { paths: [cur.path] } : { paths: [cur.path], start: region.start, end: region.end });
 }
 const selectAll = () => { if (cur && ws.getDuration()) regions.addRegion({ start: 0, end: ws.getDuration(), color: SEL_BG, drag: false, resize: true }); };
-regions.on('region-clicked', (r, e) => { e.stopPropagation(); r.play(true); });
+function seekSelection(r, e) {
+  e.stopPropagation();
+  if (r !== region || e.target.closest('[part~="region-handle"]')) return;
+  const {left, width} = ws.getWrapper().getBoundingClientRect();
+  if (!width) return;
+  const time = Math.max(r.start, Math.min(r.end, (e.clientX - left) / width * ws.getDuration()));
+  // setTime clears WaveSurfer's stop position. Reapply it on a live seek.
+  if (ws.isPlaying()) ws.play(time, r.end);
+  else ws.setTime(time);
+}
+function playSelection() {
+  const time = ws.getCurrentTime();
+  return ws.play(time >= region.start && time < region.end ? time : region.start, region.end);
+}
+regions.on('region-clicked', seekSelection);
 ws.on('timeupdate', s => { $('time').textContent = fmtTime(s); });
 ws.on('ready', () => {
   const m = cur && regionMem.get(cur.id);
@@ -514,7 +533,7 @@ setVol(vol);
 $('vol').addEventListener('input', e => setVol(+e.target.value));
 $('vol').addEventListener('wheel', e => { e.preventDefault(); setVol(vol + (e.deltaY < 0 ? 5 : -5)); }, { passive: false });
 $('mute').onclick = () => setVol(vol ? 0 : lastVol);
-function playPause() { if (!cur) return; if (region && !ws.isPlaying()) region.play(true); else ws.playPause(); }
+function playPause() { if (!cur) return; if (region && !ws.isPlaying()) playSelection(); else ws.playPause(); }
 
 let loadSeq = 0, nativeLevels = null;
 async function load(r, play) {

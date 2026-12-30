@@ -2,11 +2,7 @@ use crate::{Call, Event, Proxy, notify, reply};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use tao::{
-    dpi::LogicalSize,
-    event_loop::EventLoopWindowTarget,
-    window::{Window, WindowBuilder},
-};
+use tao::{dpi::LogicalSize, event_loop::EventLoopWindowTarget, window::Window};
 use wry::{WebContext, WebView, WebViewBuilder};
 pub struct Site {
     view: WebView,
@@ -77,7 +73,7 @@ impl Sites {
         if !self.0.contains_key(key) {
             let login = key == "login";
             ensure!(!login || c.cmd == "navigate", "Login closed");
-            let window = WindowBuilder::new()
+            let window = crate::app_window()?
                 .with_title("SFX Library · Sign in")
                 .with_visible(login)
                 .with_focused(login)

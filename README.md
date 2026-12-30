@@ -1,4 +1,4 @@
-# SFX Library 2.0.1 · Rust
+# SFX Library 2.0.2 · Rust
 
 Менеджер звуковых библиотек для Windows и macOS на Apple Silicon. Индексирует твои папки со звуками, ищет по имени и метаданным (BWF/iXML, UCS), показывает вейвформу и перетаскивает звук или выделенный кусок прямо в DAW (Premiere, Reaper, Pro Tools и т. д.).
 
@@ -6,8 +6,8 @@
 
 ## Установка
 
-- На Windows x64 запусти [установщик](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.1/SFXLibrary-2.0.1-Setup.exe) или открой [переносимую версию](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.1/SFXLibrary-2.0.1-win-x64.exe). Нужен системный WebView2. Ярлык новой версии называется «SFX Library Rust».
-- На Mac с Apple Silicon распакуй [архив ARM64](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.1/SFXLibrary-2.0.1-mac-arm64.zip) в Finder.
+- На Windows x64 запусти [установщик](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.2/SFXLibrary-2.0.2-Setup.exe) или открой [переносимую версию](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.2/SFXLibrary-2.0.2-win-x64.exe). Нужен системный WebView2. Ярлык новой версии называется «SFX Library Rust».
+- На Mac с Apple Silicon распакуй [архив ARM64](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.2/SFXLibrary-2.0.2-mac-arm64.zip) в Finder.
 - При первом запуске приложение копирует базу 1.x через SQLite Backup в подкаталог `Rust` рядом с исходной базой. Путь до каталога на Windows — `%APPDATA%/SFX Library`, на Mac — `~/Library/Application Support/SFX Library`. Личные аудиофайлы остаются на месте. После импорта базы независимы, при этом правки тегов в самих WAV видны обеим версиям. Входы на сайты и настройки интерфейса потребуется настроить заново.
 - Для отката оставлена версия 1.x, которая запускается командой `npm run legacy:start` после `npm ci`.
 
@@ -57,7 +57,7 @@ codesign --verify --deep --strict --verbose=2 "/Applications/SFX Library.app"
 - Панель с волной меняет высоту (потяни за верхний край), интерфейс масштабируется Ctrl + / Ctrl − / Ctrl 0 и подстраивается под ширину окна
 - Добавить папки → инкрементальный скан (неизменённые файлы не перечитываются)
 - Поиск по началу слов в имени, описании, категории, ключевых словах
-- Вейвформа: зажал и протянул — выделение; Ctrl+A — выделить весь файл; схватил выделение — тащишь его в DAW (всё выделено — уходит оригинал); клик вне или двойной клик — сброс
+- На волне протяни мышью, чтобы выделить фрагмент. Клик внутри выделения ставит курсор, пробел запускает или приостанавливает воспроизведение. Границы можно растянуть. Перетащи фрагмент в DAW или выдели всё через Ctrl+A, чтобы перенести оригинал. Двойной клик или клик вне выделения сбрасывает его.
 - Редактор метаданных, в том числе пачкой; запись в BWF/iXML внутри WAV через временный файл
 - Окно прячется, пока тащишь звук, чтобы было видно DAW, и возвращается после броска (галка «прятать»; «не возвращать» — свернуть в панель задач)
 - Английский интерфейс: по языку системы или вручную в настройках
