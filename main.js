@@ -5,6 +5,7 @@ const { DatabaseSync } = require('node:sqlite');
 const wav = require('./wav');
 const MARKS = require('./marks');
 const { drawIcon } = require('./icon');
+const isMac = process.platform === 'darwin';
 
 const AUDIO = new Set(['.wav', '.aif', '.aiff', '.mp3', '.flac', '.ogg', '.m4a']);
 protocol.registerSchemesAsPrivileged([{ scheme: 'sfx', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
@@ -43,7 +44,7 @@ function openDb() {
 let scanning = false;
 async function scan(lib) {
   const files = (await fs.promises.readdir(lib.path, { recursive: true, withFileTypes: true }))
-    .filter(d => d.isFile() && AUDIO.has(path.extname(d.name).toLowerCase()))
+    .filter(d => d.isFile() && !(isMac && d.name.startsWith('._')) && AUDIO.has(path.extname(d.name).toLowerCase()))
     .map(d => path.join(d.parentPath, d.name));
   const known = new Map(db.prepare('SELECT path, mtime, size FROM sounds WHERE lib_id=?').all(lib.id).map(r => [r.path, r]));
   const ins = db.prepare(`INSERT INTO sounds(lib_id,path,name,ext,duration,sr,bits,ch,description,category,keywords,mtime,size)
@@ -120,7 +121,10 @@ ipcMain.handle('dirs', (_, lib) => {
 ipcMain.handle('search', (_, { q = '', lib = null, dir = null, fav = false, top = false, sort = 'usage', limit = 1000 }) => {
   const where = [], args = [];
   if (lib) { where.push('s.lib_id=?'); args.push(lib); }
-  if (dir) { const pre = dir.replace(/[\\/]+$/, '') + path.sep; where.push('substr(s.path,1,?)=?'); args.push(pre.length, pre); }
+  if (dir) {
+    const pre = dir.endsWith(path.sep) ? dir : dir + path.sep;
+    where.push('substr(s.path,1,length(?))=?'); args.push(pre, pre);
+  }
   if (fav) where.push('s.fav=1');
   if (top) where.push(`${SCORE} > 0`);
   const fq = ftsQuery(q);
@@ -166,10 +170,11 @@ ipcMain.on('drag', (e, { paths, start, end, minimize, stay }) => {
   let files = paths;
   if (paths.length === 1 && start != null && end > start && paths[0].toLowerCase().endsWith('.wav')) {
     // Documents, not userData: AppData can be virtualized (MSIX parent like the Claude app), so other apps (DAWs) can't see files there.
-    const dir = path.join(app.getPath('documents'), 'SFX Library', 'clips'); fs.mkdirSync(dir, { recursive: true });
+    const dir = path.join(app.getPath('documents'), 'SFX Library', 'clips');
     // no dots in the name: some importers trip over "x_3.79-7.80.wav"
     const out = path.join(dir, `${path.basename(paths[0], path.extname(paths[0]))}_clip${Math.round(start * 1000)}-${Math.round(end * 1000)}.wav`);
     try {
+      fs.mkdirSync(dir, { recursive: true });
       wav.slice(paths[0], start, end, out); files = [out];
       premiereJobs.set(out, { clip: out, orig: paths[0], start, end, t: Date.now() }); // Premiere bridge swaps it for the full file
     } catch {} // fall back to dragging the whole file
@@ -197,6 +202,7 @@ function paintOverlay() {
   if (!win) return;
   const c = THEME[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
   win.setBackgroundColor(c.bg);
+  if (isMac) return;
   try { win.setTitleBarOverlay({ color: c.bg, symbolColor: c.sym, height: 36 }); } catch {}
 }
 ipcMain.handle('theme', (_, mode) => { nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system'; paintOverlay(); return nativeTheme.shouldUseDarkColors; });
@@ -451,20 +457,27 @@ function startBridge() {
 const cepDir = () => path.join(app.getPath('appData'), 'Adobe', 'CEP', 'extensions', 'com.sfxlibrary.premiere');
 ipcMain.handle('premiereStatus', () => ({ installed: fs.existsSync(path.join(cepDir(), 'CSXS', 'manifest.xml')), connected: Date.now() - premiereSeen < 5000 }));
 ipcMain.handle('installPremiere', async () => {
+  // macOS appData is ~/Library/Application Support. The CEP preference lives in defaults.
+  if (isMac) {
+    const run = require('node:util').promisify(execFile);
+    for (const v of [11, 12]) {
+      await run('/usr/bin/defaults', ['write', `com.adobe.CSXS.${v}`, 'PlayerDebugMode', '-string', '1']);
+    }
+  }
   // fs reads work inside app.asar, so copy file by file
-  for (const f of ['CSXS/manifest.xml', 'index.html', 'host.jsx']) {
+  for (const f of ['index.html', 'host.jsx', 'CSXS/manifest.xml']) {
     const out = path.join(cepDir(), f); fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, fs.readFileSync(path.join(__dirname, 'premiere', f)));
   }
   // unsigned extensions load only with PlayerDebugMode (per CEP version; Premiere 2022-2026 use CSXS 11-12)
-  await Promise.all([9, 10, 11, 12, 13].map(v => new Promise(r =>
+  if (process.platform === 'win32') await Promise.all([9, 10, 11, 12, 13].map(v => new Promise(r =>
     execFile('reg', ['add', `HKCU\\Software\\Adobe\\CSXS.${v}`, '/v', 'PlayerDebugMode', '/t', 'REG_SZ', '/d', '1', '/f'], () => r()))));
   return true;
 });
 
 // Auto-update from GitHub Releases (only in the installed app). Downloads in background, asks to restart.
 function setupUpdates() {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || process.platform !== 'win32') return;
   const { autoUpdater } = require('electron-updater');
   autoUpdater.on('update-downloaded', info => win?.webContents.send('update', { version: info.version }));
   autoUpdater.on('error', () => {}); // offline / rate-limited: try again next launch
@@ -489,12 +502,22 @@ app.whenReady().then(() => {
     const r = await net.fetch(pathToFileURL(p).toString());
     return new Response(r.body, { headers: { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*' } });
   });
-  foldRecordings();
+  if (!isMac) foldRecordings(); // legacy Windows migration would request Documents access at startup
   setupWeb(); startBridge(); setupCapture(); setupAdblock(); loadExtensions();
+  if (isMac) {
+    // Keep native text editing, but let the renderer handle Cmd +/-/0 and save the zoom.
+    const { Menu } = require('electron');
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' }, { role: 'fileMenu' }, { role: 'editMenu' },
+      { role: 'windowMenu' },
+    ]));
+  }
   const c = THEME[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
   win = new BrowserWindow({
     width: 1340, height: 860, minWidth: 960, minHeight: 600, backgroundColor: c.bg, autoHideMenuBar: true,
-    titleBarStyle: 'hidden', titleBarOverlay: { color: c.bg, symbolColor: c.sym, height: 36 },
+    titleBarStyle: 'hidden',
+    ...(isMac ? { trafficLightPosition: { x: 14, y: 11 } }
+      : { titleBarOverlay: { color: c.bg, symbolColor: c.sym, height: 36 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true },
   });
   win.loadFile('index.html');

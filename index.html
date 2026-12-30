@@ -2,7 +2,7 @@
 <html lang="ru" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' sfx: blob:; connect-src sfx:; img-src 'self' data: https:; frame-src https: http:; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' sfx: blob:; connect-src 'self' sfx:; img-src 'self' data: https:; frame-src 'none'; style-src 'self' 'unsafe-inline'">
 <title>SFX Library</title>
 <script src="boot.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -151,6 +151,10 @@
       <div class="set-row"><div class="set-k"><b data-i18n="ytSufLabel"></b><span data-i18n="ytSufTitle"></span></div>
         <div class="set-v"><input id="ytSufText" spellcheck="false"><span class="sw"><input type="checkbox" id="ytSufOn"><i></i></span></div></div>
 
+      <div id="rustUpdates" hidden>
+        <div class="set-row"><div class="set-k"><b id="updateVersion"></b><span id="updateState" role="status"></span></div>
+          <button class="btn" id="checkUpdate"></button></div>
+      </div>
       <h2 data-i18n="setExt"></h2>
       <label class="set-row"><div class="set-k"><b data-i18n="adblockTitle"></b><span data-i18n="adblockDesc"></span></div><span class="sw"><input type="checkbox" id="adblock" checked><i></i></span></label>
       <div class="set-row"><div class="set-k"><span data-i18n="extDesc"></span><div id="extList"></div></div>

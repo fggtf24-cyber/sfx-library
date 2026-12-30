@@ -7,11 +7,18 @@
   "private": true,
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "test": "node test-wav.js && node test-marks.js",
+    "start": "node icon.js && cargo run --release --locked",
+    "test": "node icon.js && cargo test --release --locked && node test-wav.js && node test-marks.js",
     "icon": "node icon.js",
-    "dist": "node icon.js && electron-builder --win",
-    "release": "node release.js"
+    "release:feed": "node tools/update-feed.cjs",
+    "dist": "node icon.js && cargo build --release --locked && pwsh.exe -NoProfile -File tools/package_win.ps1",
+    "dist:mac": "node icon.js && cargo build --release --locked --target aarch64-apple-darwin && python3 tools/package_mac.py",
+    "dist:mac:win": "node icon.js && pwsh.exe -NoProfile -File tools/mac-cross.ps1",
+    "legacy:start": "electron .",
+    "legacy:dist": "node icon.js && electron-builder --win",
+    "legacy:mac": "node icon.js && electron-builder --mac --arm64 --publish never",
+    "legacy:mac:win": "node icon.js && python build-mac.py",
+    "legacy:release": "node release.js"
   },
   "build": {
     "appId": "com.fggtf24.sfxlibrary",
@@ -32,6 +39,17 @@
       "premiere/**",
       "package.json"
     ],
+    "mac": {
+      "target": [{ "target": "zip", "arch": ["arm64"] }],
+      "artifactName": "SFXLibrary-${version}-mac-${arch}.${ext}",
+      "category": "public.app-category.music",
+      "icon": "build/icon-mac.icns",
+      "identity": "-",
+      "notarize": false,
+      "extendInfo": {
+        "NSDocumentsFolderUsageDescription": "SFX Library saves audio clips, downloads and favorites in Documents."
+      }
+    },
     "win": {
       "target": [
         {

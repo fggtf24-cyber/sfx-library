@@ -39,6 +39,21 @@ module.exports = { drawIcon };
 if (require.main === module) {
   const fs = require('fs'), path = require('path');
   fs.mkdirSync(path.join(__dirname, 'build'), { recursive: true });
-  fs.writeFileSync(path.join(__dirname, 'build', 'icon.png'), toPng(drawIcon(256), 256));
-  console.log('build/icon.png');
+  const png = toPng(drawIcon(256), 256);
+  fs.writeFileSync(path.join(__dirname, 'build', 'icon.png'), png);
+  const ico = Buffer.alloc(22);
+  ico.writeUInt16LE(1, 2); ico.writeUInt16LE(1, 4);
+  ico.writeUInt16LE(1, 10); ico.writeUInt16LE(32, 12);
+  ico.writeUInt32LE(png.length, 14); ico.writeUInt32LE(22, 18);
+  fs.writeFileSync(path.join(__dirname, 'build', 'icon.ico'), Buffer.concat([ico, png]));
+  // ICNS supports PNG images at multiple resolutions, including the Retina sizes.
+  const record = (type, data) => {
+    const header = Buffer.alloc(8);
+    header.write(type); header.writeUInt32BE(8 + data.length, 4);
+    return Buffer.concat([header, data]);
+  };
+  const sizes = { icp4: 16, icp5: 32, icp6: 64, ic07: 128, ic08: 256, ic09: 512, ic10: 1024 };
+  const images = Object.entries(sizes).map(([type, size]) => record(type, toPng(drawIcon(size), size)));
+  fs.writeFileSync(path.join(__dirname, 'build', 'icon-mac.icns'), record('icns', Buffer.concat(images)));
+  console.log('build/icon.png, build/icon-mac.icns');
 }

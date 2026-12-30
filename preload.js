@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 const on = ch => cb => ipcRenderer.on(ch, (_, d) => cb(d));
 contextBridge.exposeInMainWorld('api', {
+  isMac: process.platform === 'darwin',
+  separator: process.platform === 'win32' ? '\\' : '/',
   libs: () => ipcRenderer.invoke('libs'),
   addLib: () => ipcRenderer.invoke('addLib'),
   removeLib: id => ipcRenderer.invoke('removeLib', id),

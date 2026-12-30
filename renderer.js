@@ -6,7 +6,7 @@ const fmtFmt = r => r.sr ? `${Math.round(r.sr / 100) / 10}/${r.bits}${r.ch > 1 ?
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// ---------- i18n: Windows UI language by default (Chromium locale), overridable in the title bar ----------
+// ---------- i18n: system language by default (Chromium locale) ----------
 const DICT = {
   ru: {
     language: 'Язык интерфейса', langAuto: 'Авто', libraries: 'Библиотеки', favorites: 'Избранное', allSounds: 'Все звуки', frequent: 'Часто используемые',
@@ -111,6 +111,18 @@ const DICT = {
     netDlDone: 'Downloaded: {name} → {dir}', netDlFail: "Couldn't download: {msg}", netCount: '{n} sounds', netFolderTitle: 'Downloads go to: {path}\nClick to pick another folder, right-click to open',
   },
 };
+if (api.isMac) {
+  DICT.ru.stayMinTitle = 'После броска свернуть окно в Dock';
+  DICT.en.stayMinTitle = 'Minimize to the Dock after dropping a sound';
+  DICT.ru.premiereDesc += '. Установка разрешит загрузку неподписанных расширений Adobe CEP для твоего пользователя.';
+  DICT.en.premiereDesc += '. Installing allows unsigned Adobe CEP extensions for your user account.';
+}
+if (api.native) {
+  DICT.ru.adblockDesc='Блокировать запросы к рекламным сетям и трекерам на сайтах';
+  DICT.en.adblockDesc='Block requests to advertising and tracking domains on sites';
+  DICT.ru.extDesc=api.isMac?'Папка с manifest.json. Поддерживаются скрипты и стили страниц, без API Chrome и фоновых процессов. Добавляй только проверенные расширения.':'Распакованное расширение WebView2 с manifest.json. Добавляй только проверенные расширения.';
+  DICT.en.extDesc=api.isMac?'Trusted unpacked extensions with content scripts and CSS only. No Chrome APIs or background workers.':'Trusted unpacked WebView2 extensions with manifest.json.';
+}
 const sysLang = () => /^(ru|uk|be|kk)\b/i.test(navigator.language) ? 'ru' : 'en';
 let langPref = store.get('lang', 'auto');
 let lang = langPref === 'auto' ? sysLang() : langPref;
@@ -201,8 +213,9 @@ async function tree(lib) {
   for (const [d, c] of await api.dirs(lib.id)) {
     root.n += c;
     let node = root;
-    for (const part of d.slice(lib.path.length).split(/[\\/]/).filter(Boolean)) {
-      if (!node.kids.has(part)) node.kids.set(part, { name: part, path: node.path.replace(/[\\/]+$/, '') + '\\' + part, n: 0, kids: new Map() });
+    for (const part of d.slice(lib.path.length).split(api.separator).filter(Boolean)) {
+      const prefix = node.path.endsWith(api.separator) ? node.path : node.path + api.separator;
+      if (!node.kids.has(part)) node.kids.set(part, { name: part, path: prefix + part, n: 0, kids: new Map() });
       node = node.kids.get(part); node.n += c;
     }
   }
@@ -285,7 +298,7 @@ $('sort').addEventListener('change', e => { sort = e.target.value; store.set('so
 const fmtSize = b => b == null ? '' : b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : b < 1e9 ? `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB` : `${(b / 1e9).toFixed(1)} GB`;
 
 // ---------- search + table ----------
-let searchTimer;
+let searchTimer, searchSeq = 0;
 $('q').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 120); });
 async function refresh() { await loadLibs(); await search(); }
 function rowHtml(x, i) {
@@ -296,16 +309,34 @@ function rowHtml(x, i) {
     <td class="dim">${fmtTime(x.duration)}</td><td class="dim">${esc(fmtFmt(x))}</td><td class="dim">${fmtSize(x.size)}</td></tr>`;
 }
 async function search() {
+  const seq = ++searchSeq;
   if (view.kind === 'net') return;
   const r = await api.search({ q: $('q').value, lib: view.kind === 'lib' ? view.lib : null, dir: view.kind === 'lib' ? view.dir : null, fav: view.kind === 'fav', top: view.kind === 'top', sort: view.kind === 'top' ? 'usage' : sort });
+  if (seq !== searchSeq) return;
   const keep = new Set(r.rows.filter(x => sel.has(x.id)).map(x => x.id));
   rows = sort === 'name' && view.kind !== 'top' ? r.rows.sort((a, b) => natural.compare(a.name, b.name)) : r.rows; sel = keep;
   $('count').textContent = r.total > rows.length ? t('countOf', { n: rows.length, total: r.total }) : `${r.total}`;
-  $('rows').innerHTML = rows.map(rowHtml).join(''); freshRows('rows');
+  renderWindow(true);
+  if (rows.length <= 100) freshRows('rows');
   fillMeta();
 }
+// Keep a small margin around the visible rows. Selection stays in the data model.
+const tableWrap = $('tableWrap'), rowHeight = 34;
+let visibleStart = -1, visibleEnd = -1;
+function renderWindow(force = false) {
+  const first = Math.max(0, Math.min(rows.length - 1, Math.floor(tableWrap.scrollTop / rowHeight)));
+  const count = Math.ceil(tableWrap.clientHeight / rowHeight) + 2;
+  const start = rows.length <= 100 ? 0 : Math.max(0, first - 12);
+  const end = rows.length <= 100 ? rows.length : Math.min(rows.length, first + count + 12);
+  if (!force && visibleStart <= first && visibleEnd >= Math.min(rows.length, first + count)) return;
+  visibleStart = start; visibleEnd = end;
+  const spacer = n => n ? '<tr aria-hidden="true"><td colspan="7" style="padding:0;height:' + n*rowHeight + 'px"></td></tr>' : '';
+  $('rows').innerHTML = spacer(start) + rows.slice(start,end).map((r,i) => rowHtml(r,start+i)).join('') + spacer(rows.length-end);
+}
+tableWrap.addEventListener('scroll', () => renderWindow(), {passive:true});
+new ResizeObserver(() => renderWindow()).observe(tableWrap);
 function paintSel() {
-  for (const tr of $('rows').children) { const r = rows[tr.dataset.i]; tr.classList.toggle('sel', sel.has(r.id)); tr.classList.toggle('cur', cur?.id === r.id); }
+  for (const tr of $('rows').querySelectorAll('tr[data-i]')) { const r = rows[tr.dataset.i]; tr.classList.toggle('sel', sel.has(r.id)); tr.classList.toggle('cur', cur?.id === r.id); }
   fillMeta();
 }
 function select(i, e = {}) {
@@ -313,18 +344,22 @@ function select(i, e = {}) {
   if (e.shiftKey && anchor >= 0) { sel = new Set(rows.slice(Math.min(anchor, i), Math.max(anchor, i) + 1).map(r => r.id)); }
   else if (e.ctrlKey || e.metaKey) { sel.has(rows[i].id) ? sel.delete(rows[i].id) : sel.add(rows[i].id); anchor = i; }
   else { sel = new Set([rows[i].id]); anchor = i; }
-  load(rows[i], !e.shiftKey && !e.ctrlKey);
+  load(rows[i], !e.shiftKey && !e.ctrlKey && !e.metaKey);
   paintSel();
-  $('rows').children[i].scrollIntoView({ block: 'nearest' });
+  if (i < visibleStart || i >= visibleEnd) {
+    tableWrap.scrollTop = Math.max(0, i * rowHeight - tableWrap.clientHeight / 2);
+    renderWindow();
+  }
+  $('rows').querySelector('tr[data-i="' + i + '"]')?.scrollIntoView({ block: 'nearest' });
 }
 $('rows').addEventListener('click', e => {
-  const tr = e.target.closest('tr'); if (!tr) return;
+  const tr = e.target.closest('tr[data-i]'); if (!tr) return;
   const i = +tr.dataset.i, favTd = e.target.closest('td.fav');
   if (favTd) { const r = rows[i]; r.fav = !r.fav; api.fav(r.id, r.fav); favTd.className = 'fav' + (r.fav ? ' on' : ''); favTd.innerHTML = icon(r.fav ? 'heartFill' : 'heart', 'i s'); return; }
   select(i, e);
 });
 // Right-click = show in Explorer (was dblclick: fast re-clicks to replay a sound kept opening Explorer).
-$('rows').addEventListener('contextmenu', e => { const tr = e.target.closest('tr'); if (tr) { e.preventDefault(); api.reveal(rows[tr.dataset.i].path); } });
+$('rows').addEventListener('contextmenu', e => { const tr = e.target.closest('tr[data-i]'); if (tr) { e.preventDefault(); api.reveal(rows[tr.dataset.i].path); } });
 $('rows').addEventListener('dragstart', e => {
   e.preventDefault();
   const r = rows[e.target.closest('tr').dataset.i];
@@ -335,16 +370,18 @@ $('rows').addEventListener('dragstart', e => {
 let zoom = +store.get('zoom', 1); if (!(zoom >= 0.6 && zoom <= 2)) zoom = 1;
 function setZoom(z, quiet) {
   zoom = Math.round(Math.max(0.6, Math.min(2, z)) * 10) / 10; api.setZoom(zoom); store.set('zoom', zoom);
+  document.documentElement.style.setProperty('--ui-zoom', zoom);
   if (!quiet) toast(t('zoomTo', { p: Math.round(zoom * 100) }), 1100);
   requestAnimationFrame(() => paintWave());
 }
 setZoom(zoom, true);
-addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1)); } }, { passive: false });
+addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1)); } }, { passive: false });
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) { e.preventDefault(); setZoom(zoom + 0.1); return; }
-  if (e.ctrlKey && (e.key === '-' || e.code === 'NumpadSubtract')) { e.preventDefault(); setZoom(zoom - 0.1); return; }
-  if (e.ctrlKey && (e.key === '0' || e.code === 'Numpad0')) { e.preventDefault(); setZoom(1); return; }
-  if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyF' || e.code === 'KeyK')) {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) { e.preventDefault(); setZoom(zoom + 0.1); return; }
+  if (mod && (e.key === '-' || e.code === 'NumpadSubtract')) { e.preventDefault(); setZoom(zoom - 0.1); return; }
+  if (mod && (e.key === '0' || e.code === 'Numpad0')) { e.preventDefault(); setZoom(1); return; }
+  if (mod && (e.code === 'KeyF' || e.code === 'KeyK')) {
     e.preventDefault(); if (view.kind === 'net') { $('nq').focus(); $('nq').select(); return; } $('q').focus(); $('q').select(); return;
   }
   if (e.target.matches('#meta input, #nq') || (view.kind === 'net' && e.key !== ' ')) return;
@@ -353,7 +390,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowUp') { e.preventDefault(); select(Math.max(0, i - 1), e); }
   else if (e.key === ' ' && e.target !== $('q')) { e.preventDefault(); playPause(); }
   else if (e.code === 'KeyL' && e.target.tagName !== 'INPUT') { e.preventDefault(); setLoop(!loop); }
-  else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA' && e.target.tagName !== 'INPUT') { e.preventDefault(); selectAll(); }
+  else if (mod && e.code === 'KeyA' && e.target.tagName !== 'INPUT') { e.preventDefault(); selectAll(); }
   else if (e.key === 'Escape') { clearSel(); ws.stop(); }
 });
 
@@ -479,16 +516,28 @@ $('vol').addEventListener('wheel', e => { e.preventDefault(); setVol(vol + (e.de
 $('mute').onclick = () => setVol(vol ? 0 : lastVol);
 function playPause() { if (!cur) return; if (region && !ws.isPlaying()) region.play(true); else ws.playPause(); }
 
-let loadSeq = 0;
+let loadSeq = 0, nativeLevels = null;
 async function load(r, play) {
   if (cur?.id === r.id) return;
   cur = r; region = null; regions.clearRegions(); countedPlay = false; paintRegionInfo();
   $('curName').textContent = r.name;
   autoplay = play && $('auto').checked;
   const seq = ++loadSeq;
-  // ponytail: whole file is decoded in memory — fine for SFX, slow for hour-long ambiences. Upgrade: precomputed peaks cached in DB.
+  ws.pause();
+  nativeLevels = null;
   try {
-    const blob = await (await fetch('sfx://f/' + encodeURIComponent(r.path))).blob();
+    const url = api.native ? '/sound/' + r.id : 'sfx://f/' + encodeURIComponent(r.path);
+    if (api.native && r.ext === '.wav') {
+      const a = await api.analyze(r.id).catch(() => null);
+      if (seq !== loadSeq) return;
+      if (a) {
+        nativeLevels = a;
+        await ws.load(url, [Float32Array.from(a.peaks)], a.duration);
+        setVol(vol);
+        return;
+      }
+    }
+    const blob = await (await fetch(url)).blob();
     if (seq === loadSeq) { await ws.loadBlob(blob); setVol(vol); }
   } catch (e) { if (seq === loadSeq) $('curName').textContent = t('cantOpen', { name: r.name, msg: e.message }); }
 }
@@ -530,6 +579,7 @@ for (const f of FIELDS) $('m-' + f).addEventListener('keydown', e => { if (e.key
 
 // ---------- remembered toggles ----------
 // settings switches (saved); "stay hidden" only makes sense while "hide" is on
+if (api.isMac) $('minDrag').checked = false;
 for (const id of ['auto', 'minDrag', 'stayMin', 'norm']) {
   const el = $(id), v = store.get(id, null);
   if (v != null) el.checked = v === '1';
@@ -651,6 +701,7 @@ const page = (fn, arg) => '(' + fn + ')(' + (arg === undefined ? '' : JSON.strin
 let provIcons = {}; try { provIcons = JSON.parse(store.get('provIcons', '{}')); } catch {}
 const provIcon = p => provIcons[p.id] ? `<img class="site-logo" src="${esc(provIcons[p.id])}" alt="">` : `<span class="site-tile">${esc(p.name[0])}</span>`;
 async function loadIcons() {
+  if (api.native) return;
   for (const p of PROVIDERS) if (!provIcons[p.id]) {
     const d = await api.favicon(p.home, null).catch(() => null);
     if (d) { provIcons[p.id] = d; store.set('provIcons', JSON.stringify(provIcons)); renderAccounts(); renderSources(); }
@@ -661,6 +712,10 @@ async function loadIcons() {
 const engines = new Map(); // provider id -> { w, url, ready }
 function engineFor(p) {
   let e = engines.get(p.id); if (e) return e;
+  if (api.native) {
+    e = { w: api.site(p.id), url: '', ready: Promise.resolve() };
+    engines.set(p.id, e); return e;
+  }
   const w = document.createElement('webview');
   w.setAttribute('partition', 'persist:web'); w.setAttribute('useragent', UA); w.setAttribute('preload', api.webPreload); w.src = 'about:blank';
   e = { w, url: '', ready: new Promise(r => w.addEventListener('dom-ready', r, { once: true })) };
@@ -951,7 +1006,13 @@ async function getPreview(p, r) {
     try { pv = await decode(await fetchInPage(p, url)); }
     catch (x) { if (!known) throw x; mediaOf.delete(k); return getPreview(p, r); } // a remembered link may have expired: ask the player again
   }
-  previews.set(k, pv); if (previews.size > 30) previews.delete(previews.keys().next().value);
+  previews.set(k, pv);
+  let bytes = 0;
+  for (const [id, preview] of [...previews].reverse()) {
+    const size = preview.chs.reduce((sum,ch) => sum + ch.byteLength, 0);
+    if (bytes + size > 64 * 1024 * 1024) previews.delete(id);
+    else bytes += size;
+  }
   return pv;
 }
 
@@ -1020,7 +1081,7 @@ function measureLoudness(buf) {
 ws.on('ready', () => {
   try {
     normSetup();
-    const { level, peak } = measureLoudness(ws.getDecodedData());
+    const { level, peak } = nativeLevels || measureLoudness(ws.getDecodedData());
     normK = level > 0 && peak > 0 ? Math.max(0.1, Math.min(10, 0.16 / level, 0.89 / peak)) : 1;
   } catch { normK = 1; }
   applyNorm();
@@ -1068,6 +1129,7 @@ function unloadSites() {
   engines.clear(); accChecked.clear();
 }
 function netOpen() {
+  if (api.native) for (const p of PROVIDERS) provIcons[p.id] = new URL('/favicon.ico', p.home).href;
   renderSources(); netPlaceholder(); bottomTo('net'); warmUp(netSrc);
   if (!netRows.length && !$('nMsg').textContent) paintRecDir().then(netHint);
   if (netPage.kind === 'search') $('nq').focus();
@@ -1239,6 +1301,8 @@ async function netPlay(r) {
   netBusy = null; netPaintState();
 }
 async function loadWeb(p, r, pv, play) {
+  ++loadSeq;
+  nativeLevels = null;
   const data = encodeWav(pv.chs, pv.sr), name = `${r.title} - ${r.artist}`.replace(/\s+/g, ' ').trim();
   const path = await api.saveTemp({ name, data });
   cur = { id: keyOf(p, r), name: r.title, path, ext: '.wav', web: { p, r } };
@@ -1303,7 +1367,10 @@ async function paintPremiere() {
   chip.className = 'chip' + (premiere.connected ? ' ok' : ''); $('premiereBtn').hidden = premiere.installed;
 }
 $('premiereBtn').onclick = async () => {
-  if (!premiere.installed) { await api.installPremiere(); toast(t('premiereDone'), 4000); }
+  if (!premiere.installed) {
+    try { await api.installPremiere(); toast(t('premiereDone'), 4000); }
+    catch (e) { toast(t('extFail', { msg: e.message }), 6000); }
+  }
 
   paintPremiere();
 };
@@ -1321,17 +1388,43 @@ function showUpdate(version) {
   b.onclick = () => api.installUpdate();
 }
 api.onUpdate(({ version }) => showUpdate(version));
+if (api.native) {
+  $('rustUpdates').hidden = false;
+  $('settingsNav').before($('updateBtn'));
+  api.version().then(v => $('updateVersion').textContent = 'SFX Library · v'+v);
+  const check=$('checkUpdate');
+  check.onclick=()=>api.checkUpdate();
+  api.onUpdateState(({state,version})=>{
+    const ru=lang==='ru';
+    const labels=ru
+      ? {checking:'Проверяю…', current:'Установлена последняя версия', downloading:'Загружаю', ready:'Можно обновить до', installing:'Перезапускаю…', error:'Ошибка обновления'}
+      : {checking:'Checking…', current:'Up to date', downloading:'Downloading', ready:'Ready to install', installing:'Restarting…', error:'Update failed'};
+    check.textContent=ru?'Проверить обновления':'Check for updates';
+    check.disabled=['checking','downloading','installing'].includes(state);
+    $('updateState').textContent=labels[state]+(state==='error'?' · '+version:['ready','downloading'].includes(state)?' v'+version:'');
+    if(state==='ready') showUpdate(version);
+    else { $('updateBtn').hidden=true; pendingUpdate=null; }
+    if(state==='error' && version && check.dataset.install) toast(version,5000);
+    delete check.dataset.install;
+  });
+  $('updateBtn').addEventListener('click',()=>check.dataset.install='1');
+  api.checkUpdate();
+}
 
 // ---------- browser extensions for the site tabs (an unpacked uBlock Origin, for example) ----------
 async function paintExtensions() {
   const list = await api.extensions();
   $('extList').innerHTML = list.length ? list.map(x => `<div class="ext"><span class="ext-n">${esc(x.name || x.path.split(/[\\/]/).pop())}</span>${x.version ? `<span class="ext-v">${esc(x.version)}</span>` : ''}${x.error ? `<span class="ext-e" title="${esc(x.error)}">${esc(t('extErr'))}</span>` : ''}<button class="ibtn sm" data-rmext="${esc(x.path)}" title="${esc(t('extRemove'))}">${icon('x', 'i s')}</button></div>`).join('') : `<span class="ext-none">${esc(t('extNone'))}</span>`;
 }
-// built-in ad blocking (uBlock Origin filter lists), on by default
+function resetSites() {
+  if (!api.native) return;
+  for (const {w} of engines.values()) w.remove();
+  engines.clear(); accChecked.clear();
+}
 api.ublock().then(on => { $('adblock').checked = on; });
-$('adblock').addEventListener('change', async e => { await api.ublock(e.target.checked); toast(t(e.target.checked ? 'adblockOn' : 'adblockOff'), 2000); });
-$('extAdd').onclick = async () => { const r = await api.addExtension(); if (r) toast(r.error ? t('extFail', { msg: r.error }) : t('extAdded', { name: r.name }), 3000); paintExtensions(); };
-$('extList').addEventListener('click', async e => { const p = e.target.closest('[data-rmext]')?.dataset.rmext; if (p) { await api.removeExtension(p); paintExtensions(); } });
+$('adblock').addEventListener('change', async e => { await api.ublock(e.target.checked); resetSites(); toast(t(e.target.checked ? 'adblockOn' : 'adblockOff'), 2000); });
+$('extAdd').onclick = async () => { const r = await api.addExtension(); if (r) { resetSites(); toast(r.error ? t('extFail', { msg: r.error }) : t('extAdded', { name: r.name }), 3000); } paintExtensions(); };
+$('extList').addEventListener('click', async e => { const p = e.target.closest('[data-rmext]')?.dataset.rmext; if (p) { await api.removeExtension(p); resetSites(); paintExtensions(); } });
 
 // ---------- resizable player panel (drag its top edge), remembered ----------
 const setBottomH = h => { const max = innerHeight * 0.75; h = Math.max(170, Math.min(max, h)); document.body.style.setProperty('--bottom-h', h + 'px'); return h; };

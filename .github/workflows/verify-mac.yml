@@ -1,0 +1,54 @@
+name: Verify macOS release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without v
+        required: true
+      sha256:
+        description: Expected ZIP SHA-256 from the build
+        required: true
+      live:
+        description: Check public latest update channel
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 8
+    env:
+      VERSION: ${{ inputs.version }}
+      EXPECTED: ${{ inputs.sha256 }}
+    steps:
+      - name: Fetch and verify ARM64 archive
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
+          mkdir -p build
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          zip="SFXLibrary-$VERSION-mac-arm64.zip"
+          curl -fLsS --retry 3 "$base/$zip" -o "$zip"
+          echo "$EXPECTED  $zip" | shasum -a 256 -c -
+          curl -fLsS --retry 3 "$base/latest-rust.json" -o latest-rust.json
+          ditto -x -k "$zip" .
+          codesign --verify --deep --strict --verbose=2 "SFX Library.app"
+          exe="$PWD/SFX Library.app/Contents/MacOS/SFX Library"
+          file "$exe"
+          test "$("$exe" --version)" = "$VERSION"
+          echo "EXE=$exe" >> "$GITHUB_ENV"
+      - name: Check signed feed and replace running test copy
+        run: '"$EXE" --verify-update "$PWD"'
+      - name: Test live update via GitHub latest
+        if: inputs.live
+        run: '"$EXE" --verify-update'
+      - name: Exercise WKWebView with temporary profile
+        run: |
+          "$EXE" --smoke || { cat build/smoke-result.json || true; exit 1; }
+          cat build/smoke-result.json
+          python3 -c 'import json; ok,data=json.load(open("build/smoke-result.json")); assert ok and data["updates"] and data["isolated"]'
