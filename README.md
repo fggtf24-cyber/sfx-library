@@ -1,4 +1,4 @@
-# SFX Library 2.0.3 · Rust
+# SFX Library 2.0.4 · Rust
 
 Менеджер звуковых библиотек для Windows и macOS на Apple Silicon. Индексирует твои папки со звуками, ищет по имени и метаданным (BWF/iXML, UCS), показывает вейвформу и перетаскивает звук или выделенный кусок прямо в DAW (Premiere, Reaper, Pro Tools и т. д.).
 
@@ -6,8 +6,8 @@
 
 ## Установка
 
-- На Windows x64 запусти [установщик](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.3/SFXLibrary-2.0.3-Setup.exe) или открой [переносимую версию](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.3/SFXLibrary-2.0.3-win-x64.exe). Нужен системный WebView2. Обычные ярлыки «SFX Library» запускают обновлённую версию.
-- На Mac с Apple Silicon распакуй [архив ARM64](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.3/SFXLibrary-2.0.3-mac-arm64.zip) в Finder.
+- На Windows x64 запусти [установщик](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.4/SFXLibrary-2.0.4-Setup.exe) или открой [переносимую версию](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.4/SFXLibrary-2.0.4-win-x64.exe). Установщик включает подписанный загрузчик Microsoft для систем без WebView2, загрузка движка требует интернет. Для переносимой версии нужен установленный WebView2. Обычные ярлыки «SFX Library» запускают обновлённую версию. Начиная с 2.0.4 отдельная установка Visual C++ Redistributable не требуется. Если версия 2.0.1–2.0.3 не запускается из-за VCRUNTIME140, установи актуальный Setup поверх неё.
+- На Mac с Apple Silicon распакуй [архив ARM64](https://github.com/fggtf24-cyber/sfx-library/releases/download/v2.0.4/SFXLibrary-2.0.4-mac-arm64.zip) в Finder.
 - При первом запуске приложение копирует базу 1.x через SQLite Backup в подкаталог `Rust` рядом с исходной базой. Путь до каталога на Windows — `%APPDATA%/SFX Library`, на Mac — `~/Library/Application Support/SFX Library`. Личные аудиофайлы остаются на месте. После импорта базы независимы, при этом правки тегов в самих WAV видны обеим версиям. Приложение пытается перенести размеры панелей, раскрытые папки, тему, громкость и сортировку из последних записей 1.x. На сайты нужно войти заново.
 - Для отката оставлена версия 1.x, которая запускается командой `npm run legacy:start` после `npm ci`.
 

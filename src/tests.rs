@@ -118,6 +118,17 @@ fn migrate_fts_marks_and_ranges() -> Result<()> {
     );
     Ok(())
 }
+#[cfg(windows)]
+#[test]
+fn windows_includes_runtime() {
+    const {
+        assert!(
+            cfg!(target_feature = "crt-static"),
+            "Windows releases must work without the Visual C++ redistributable"
+        );
+    }
+}
+
 #[test]
 #[ignore = "Read-only snapshot of an explicitly supplied desktop library"]
 fn profile_benchmark() -> Result<()> {

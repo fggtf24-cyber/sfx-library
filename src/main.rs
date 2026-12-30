@@ -11,6 +11,8 @@ mod sites;
 mod tests;
 mod update;
 mod wav;
+#[cfg(windows)]
+mod webview_runtime;
 mod worker;
 
 use anyhow::{Context, Result};
@@ -95,6 +97,8 @@ fn notify(p: &Proxy, key: &str, v: Value) {
     let _ = p.send_event(Event::Js(format!("window.sfxEvent?.('{key}',{v})")));
 }
 fn main() {
+    #[cfg(windows)]
+    webview_runtime::use_installed_runtime();
     if let Err(e) = run() {
         if std::env::args().any(|a| a == "--smoke" || a == "--verify-update") {
             eprintln!("{e:?}");

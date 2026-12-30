@@ -1,0 +1,4 @@
+[target.x86_64-pc-windows-msvc]
+# The installer and the portable updater ship a single executable. It must
+# also start on machines without a separate Visual C++ redistributable.
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -23,6 +23,18 @@ VIAddVersionKey "LegalCopyright" "fggtf24-cyber"
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
 Section
+ ; Do not require a separate manual install on Windows without WebView2.
+ IfFileExists "$PROGRAMFILES32\Microsoft\EdgeWebView\Application\*.*" runtime_ok
+ IfFileExists "$LOCALAPPDATA\Microsoft\EdgeWebView\Application\*.*" runtime_ok
+ InitPluginsDir
+ SetOutPath "$PLUGINSDIR"
+ File "..\build\MicrosoftEdgeWebview2Setup.exe"
+ ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $R2
+ StrCmp $R2 0 runtime_ok
+ MessageBox MB_OK|MB_ICONSTOP "Microsoft Edge WebView2 installation failed ($R2). Check the internet connection and retry." /SD IDOK
+ SetErrorLevel 1
+ Abort
+ runtime_ok:
  SetOutPath "$INSTDIR"
  File "/oname=SFX Library.exe" "..\target\release\sfx-library.exe"
  File /oname=WaveSurfer-LICENSE.txt "..\node_modules\wavesurfer.js\LICENSE"
