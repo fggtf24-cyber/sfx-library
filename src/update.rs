@@ -10,7 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
@@ -236,8 +236,14 @@ fn installed() -> Result<PathBuf> {
     };
     Ok(app)
 }
+#[derive(PartialEq)]
+enum Mode {
+    Restart,
+    OnExit,
+    Test,
+}
 impl Pending {
-    fn install(self, test: bool) -> Result<()> {
+    fn install(self, mode: Mode) -> Result<()> {
         #[cfg(windows)]
         verify(&self.bundle, &self.release.asset)?;
         #[cfg(target_os = "macos")]
@@ -246,8 +252,11 @@ impl Pending {
         fs::rename(&self.destination, &previous).context("Не удалось переместить старую версию")?;
         let result = (|| -> Result<()> {
             fs::rename(&self.bundle, &self.destination)?;
+            if mode == Mode::OnExit {
+                return Ok(());
+            }
             let mut cmd = Command::new(executable(&self.destination));
-            if test {
+            if mode == Mode::Test {
                 ensure!(cmd.arg("--version").status()?.success(), "Relaunch failed");
             } else {
                 cmd.arg("--updated")
@@ -267,7 +276,15 @@ impl Pending {
             return Err(e);
         }
         #[cfg(windows)]
-        if !test {
+        if mode != Mode::Test {
+            if mode == Mode::OnExit {
+                // Windows keeps the previous running image locked until process exit.
+                let marker = self.destination.with_extension("exe.sfx-cleanup");
+                if let Ok(mut file) = fs::File::create_new(marker) {
+                    use std::io::Write;
+                    let _ = file.write_all(self.dir.path().file_name().unwrap().as_encoded_bytes());
+                }
+            }
             let _ = self.dir.keep();
         }
         Ok(())
@@ -275,34 +292,62 @@ impl Pending {
 }
 #[cfg(windows)]
 pub fn cleanup() {
-    let Some(name) = std::env::args().nth(2) else {
-        return;
-    };
+    let Ok(exe) = installed() else { return };
+    let marker = exe.with_extension("exe.sfx-cleanup");
+    if std::env::args().nth(1).as_deref() == Some("--updated")
+        && let Some(name) = std::env::args().nth(2)
+    {
+        remove_previous(&exe, &name);
+    }
+    if marker
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() < 64)
+        && let Ok(name) = fs::read_to_string(&marker)
+        && remove_previous(&exe, &name)
+    {
+        let _ = fs::remove_file(marker);
+    }
+}
+#[cfg(windows)]
+fn remove_previous(exe: &Path, name: &str) -> bool {
     if !name
         .strip_prefix(".sfx-update-")
         .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
     {
-        return;
+        return false;
     }
-    if let Ok(exe) = installed() {
-        let dir = exe.with_file_name(name);
-        if dir
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_dir() && !m.is_symlink())
-        {
-            let _ = fs::remove_file(dir.join("previous"));
-            let _ = fs::remove_dir(dir);
-        }
+    let dir = exe.with_file_name(name);
+    if dir
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_dir() && !m.is_symlink())
+    {
+        let _ = fs::remove_file(dir.join("previous"));
+        return fs::remove_dir(dir).is_ok();
     }
+    !dir.exists()
 }
 pub enum Action {
     Check,
     Install,
 }
-pub fn start(proxy: Proxy) -> mpsc::SyncSender<Action> {
+pub struct Updater {
+    pub tx: mpsc::SyncSender<Action>,
+    ready: Arc<Mutex<Option<Pending>>>,
+}
+impl Updater {
+    pub fn on_exit(&self) -> Result<()> {
+        // A download in progress never holds this lock or delays closing.
+        if let Some(next) = self.ready.lock().unwrap().take() {
+            next.install(Mode::OnExit)?;
+        }
+        Ok(())
+    }
+}
+pub fn start(proxy: Proxy) -> Updater {
     let (tx, rx) = mpsc::sync_channel(1);
+    let ready = Arc::new(Mutex::new(None::<Pending>));
+    let pending = ready.clone();
     thread::spawn(move || {
-        let mut pending: Option<Pending> = None;
         let report = |state: &str, version: &str| {
             notify(
                 &proxy,
@@ -319,18 +364,20 @@ pub fn start(proxy: Proxy) -> mpsc::SyncSender<Action> {
             let res = (|| -> Result<()> {
                 match action {
                     Action::Check => {
-                        if pending.is_none() {
-                            pending =
+                        if pending.lock().unwrap().is_none() {
+                            let next =
                                 check(None, &Version::parse(VERSION)?, &installed()?, report)?;
+                            *pending.lock().unwrap() = next;
                         }
-                        if let Some(p) = &pending {
+                        if let Some(p) = pending.lock().unwrap().as_ref() {
                             report("ready", &p.release.version)
                         }
                     }
                     Action::Install => {
-                        let next = pending.take().context("No update ready")?;
+                        let mut guard = pending.lock().unwrap();
+                        let next = guard.take().context("No update ready")?;
                         report("installing", &next.release.version);
-                        next.install(false)?;
+                        next.install(Mode::Restart)?;
                         let _ = proxy.send_event(Event::Restart);
                     }
                 }
@@ -341,7 +388,7 @@ pub fn start(proxy: Proxy) -> mpsc::SyncSender<Action> {
             }
         }
     });
-    tx
+    Updater { tx, ready }
 }
 pub fn smoke(local: Option<&Path>) -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -374,9 +421,27 @@ pub fn smoke(local: Option<&Path>) -> Result<()> {
         .spawn()?;
     thread::sleep(Duration::from_millis(200));
     ensure!(running.try_wait()?.is_none(), "Old copy failed to launch");
-    let result = pending.install(true);
+    let result = pending.install(Mode::Test);
     ensure!(running.wait()?.success(), "Previous process failed");
     result?;
+    if local.is_some() {
+        let pending =
+            check(local, &Version::new(2, 0, 1), &dest, |_, _| {})?.context("No update on exit")?;
+        let (tx, _) = mpsc::sync_channel(1);
+        Updater {
+            tx,
+            ready: Arc::new(Mutex::new(Some(pending))),
+        }
+        .on_exit()?;
+        ensure!(
+            Command::new(executable(&dest))
+                .arg("--version")
+                .status()?
+                .success(),
+            "Failed to start after exit"
+        );
+        println!("Automatic install on exit OK");
+    }
     ensure!(
         check(local, &Version::parse(VERSION)?, &dest, |s, v| println!(
             "{s} {v}"

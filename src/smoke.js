@@ -28,7 +28,7 @@
     await drag(selection.element.querySelector('[part~="region-handle-right"]'),0.8,0.9);
     const {start,end}=selection;
     if(Math.abs(end-0.9)>0.02 || Math.abs(start-0.1)>0.01)throw Error('resize selection '+[start,end]);
-    if(!grip.draggable || getComputedStyle(grip).cursor==='grab')throw Error('selection cursor');
+    if(!grip.draggable || getComputedStyle(grip).cursor!=='grab')throw Error('selection cursor');
     const originalPlay=ws.play, originalDrag=api.drag;
     const plays=[];
     let payload;
@@ -36,18 +36,15 @@
     api.drag=args=>{payload=args};
     try {
       mouse(grip,'click',0.35);
-      if(ws.isPlaying() || Math.abs(ws.getCurrentTime()-0.35)>0.01)throw Error('seek on pause '+ws.getCurrentTime());
-      space();
-      if(Math.abs(plays[0][0]-0.35)>0.01 || plays[0][1]!==end)throw Error('space from selection '+JSON.stringify(plays));
+      if(plays.length!==1 || plays[0][0]!==start || plays[0][1]!==end)throw Error('click should play selection');
       for(let i=0;i<50&&!ws.isPlaying();i++)await new Promise(r=>setTimeout(r,20));
       if(!ws.isPlaying())throw Error('audio did not start');
       mouse(grip,'click',0.55);
-      if(plays.length!==2 || Math.abs(plays[1][0]-0.55)>0.01 || plays[1][1]!==end)throw Error('seek while playing '+JSON.stringify(plays));
+      if(plays.length!==2 || plays[1][0]!==start || plays[1][1]!==end)throw Error('click should restart selection');
       space();
       if(ws.isPlaying())throw Error('pause');
-      const paused=ws.getCurrentTime();
-      document.getElementById('play').click();
-      if(Math.abs(plays[2][0]-paused)>0.01 || plays[2][1]!==end)throw Error('resume');
+      space();
+      if(plays[2][0]!==start || plays[2][1]!==end)throw Error('space should restart selection');
       ws.pause();
       mouse(grip,'dragstart',0.45);
       if(region!==selection || payload?.start!==start || payload?.end!==end)throw Error('drag clip bounds');
@@ -55,7 +52,7 @@
       if(region || regionMem.has(cur.id))throw Error('clear selection '+[grip.isConnected,!!region,regionMem.has(cur.id)]);
       selectAll();
       mouse(region.element.lastElementChild,'click',0.65);
-      if(Math.abs(ws.getCurrentTime()-0.65)>0.01)throw Error('seek in full selection');
+      if(plays[3][0]!==0 || plays[3][1]!==1)throw Error('play full selection');
       dragCur();
       if(payload.start!==undefined || payload.paths[0]!==cur.path)throw Error('drag original');
     } finally {
@@ -90,7 +87,10 @@
       if(!document.getElementById('updateState').textContent || document.getElementById('rustUpdates').hidden) throw Error('update check missing');
       sfxEvent('updateState',{state:'ready',version:'9.0.0'});
       const update=document.getElementById('updateBtn');
-      if(update.hidden || !update.textContent.includes('9.0.0') || !update.closest('#side')) throw Error('update button missing');
+      const bar=update.closest('#titlebar');
+      if(!bar || bar.offsetHeight<30 || !bar.querySelector('.logo svg') || !bar.querySelector('#ver').textContent.includes(await api.version()))throw Error('title bar missing');
+      if(!api.isMac && bar.querySelectorAll('.caption-controls button').length!==3)throw Error('window controls');
+      if(update.hidden || !update.textContent.includes('9.0.0') || !update.offsetWidth) throw Error('update button missing');
       await api.checkUpdate();
       if(!update.hidden) throw Error('update state reset');
       await api.ublock(false);
@@ -109,7 +109,7 @@
       await site.setAudioMuted(true);
       await site.remove();
       await new Promise(r=>setTimeout(r,1500));
-      done(true,{duration,ready:el.readyState,peak:nativeLevels.peak,points:nativeLevels.peaks.length,favorites:fav.total,rendered,isolated:true,updates:true,selection:true});
+      done(true,{duration,ready:el.readyState,peak:nativeLevels.peak,points:nativeLevels.peaks.length,favorites:fav.total,rendered,isolated:true,updates:true,selection:true,classicTitle:bar.offsetHeight});
     } catch(e) { done(false,String(e)); }
   });
 })();

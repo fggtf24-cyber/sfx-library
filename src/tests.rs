@@ -124,6 +124,13 @@ fn profile_benchmark() -> Result<()> {
     let t = tempfile::tempdir()?;
     let p = t.path().join("snapshot.db");
     let old = std::env::var("SFX_TEST_DB")?;
+    if let Some(data) = Path::new(&old).parent().and_then(Path::parent) {
+        let prefs = crate::appearance::legacy(data);
+        eprintln!(
+            "Legacy UI preferences found: {:?}",
+            prefs.keys().collect::<Vec<_>>()
+        );
+    }
     let c = library::init(&p, Path::new(&old))?;
     let count = c.query_row("SELECT count(*) FROM sounds", [], |r| r.get::<_, i64>(0))?;
     let fav = c.query_row("SELECT count(*) FROM sounds WHERE fav=1", [], |r| {

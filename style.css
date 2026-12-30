@@ -59,8 +59,14 @@ select option { background: var(--bg); color: var(--text); }
 /* ---------- title bar (native min/max/close drawn by titleBarOverlay on the right) ---------- */
 #titlebar { grid-column: 1 / -1; background: var(--side); display: flex; align-items: center; gap: 8px; padding: 0 12px; -webkit-app-region: drag; border-bottom: 1px solid var(--line); }
 /* Native macOS window buttons stay the same size when the page zooms. */
-html.rust body { grid-template-rows: minmax(0, 1fr); }
-.rust #titlebar { display: none; }
+.rust #titlebar { touch-action: none; }
+.caption-controls { display: flex; margin: 0 -12px 0 auto; align-self: stretch; -webkit-app-region: no-drag; }
+.caption-controls button { display: grid; place-items: center; width: calc(46px / var(--ui-zoom, 1)); cursor: default; border-radius: 0; }
+.caption-controls svg { width: calc(10px / var(--ui-zoom, 1)); height: calc(10px / var(--ui-zoom, 1)); fill: none; stroke: currentColor; }
+.caption-controls button:hover { background: var(--hover-2); }
+.caption-controls [data-action="close"]:hover { background: #c42b1c; color: white; }
+.win-edge { position: fixed; z-index: 9999; }
+.maximized .win-edge { display: none; }
 .mac #titlebar { padding-left: calc(88px / var(--ui-zoom, 1)); }
 html.mac { --title-h: max(36px, 36px / var(--ui-zoom, 1)); }
 #titlebar .logo { width: 20px; height: 20px; border-radius: 5px; background: var(--text); color: var(--side); display: grid; place-items: center; }
@@ -69,7 +75,6 @@ html.mac { --title-h: max(36px, 36px / var(--ui-zoom, 1)); }
 #titlebar .sub { color: var(--text-3); font-size: 12px; }
 #updateBtn { -webkit-app-region: no-drag; height: 24px; margin-left: 8px; }
 #updateBtn[hidden] { display: none; }
-#side #updateBtn { margin: 6px 8px; height: auto; min-height: 34px; white-space: normal; }
 #updateState { overflow-wrap: anywhere; }
 .tb-right { margin: 0 146px 0 auto; display: flex; align-items: center; gap: 6px; -webkit-app-region: no-drag; }
 .tbtn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 5px; background: var(--hover); color: var(--text-2); font-size: 12px; }

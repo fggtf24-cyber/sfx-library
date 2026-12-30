@@ -1,8 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod appearance;
 mod assets;
 mod extensions;
 mod library;
 mod premiere;
+#[cfg(windows)]
+mod shortcuts;
 mod sites;
 #[cfg(test)]
 mod tests;
@@ -152,8 +155,6 @@ fn run() -> Result<()> {
             }
             thread::sleep(std::time::Duration::from_millis(100));
         }
-        #[cfg(windows)]
-        update::cleanup();
     }
     fs2::FileExt::try_lock_exclusive(&lock).context("SFX Library уже запущена")?;
     let file = home.join("library.db");
@@ -195,13 +196,34 @@ fn run() -> Result<()> {
     let updates = (!smoke).then(|| update::start(proxy.clone()));
     let bridge = premiere::Bridge::default();
     if !smoke {
+        #[cfg(windows)]
+        thread::spawn(|| {
+            update::cleanup();
+            let _ = shortcuts::maintain();
+        });
         bridge.listen(proxy.clone())
     }
     let workers = worker::Workers::start(file.clone(), docs, c, proxy.clone(), bridge)?;
-    let window = app_window()?
+    let builder = app_window()?;
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder
+            .with_decorations(false)
+            .with_undecorated_shadow(true)
+    };
+    #[cfg(target_os = "macos")]
+    let builder = {
+        use tao::platform::macos::WindowBuilderExtMacOS;
+        builder
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true)
+            .with_fullsize_content_view(true)
+    };
+    let window = builder
         .with_title(concat!("SFX Library  ·  ", env!("CARGO_PKG_VERSION")))
         .with_visible(!smoke)
-        .with_inner_size(LogicalSize::new(1340., 820.))
+        .with_inner_size(LogicalSize::new(1340., 860.))
         .with_min_inner_size(LogicalSize::new(960., 600.))
         .build(&event_loop)?;
     #[cfg(windows)]
@@ -214,6 +236,15 @@ fn run() -> Result<()> {
     let mut extensions = extensions::Settings::load(&home, smoke)?;
     let p = proxy.clone();
     let mut script = include_str!("bridge.js").replace("__VERSION__", env!("CARGO_PKG_VERSION"));
+    if !smoke && !home.join("appearance-imported").exists() {
+        let prefs = appearance::legacy(&data);
+        if !prefs.is_empty() {
+            script.push_str(&format!(
+                "\nwindow.sfxImportAppearance?.({});",
+                json!(prefs)
+            ));
+        }
+    }
     if smoke {
         script.push_str(include_str!("smoke.js"));
         let timer = proxy.clone();
@@ -258,6 +289,21 @@ fn run() -> Result<()> {
         let _keep_alive = (&lock, &profile, &ctx);
         *flow = ControlFlow::Wait;
         match e {
+            WindowEventLoop::LoopDestroyed => {
+                if let Some(updater) = &updates
+                    && let Err(error) = updater.on_exit()
+                {
+                    eprintln!("Update on exit: {error:#}");
+                }
+            }
+            #[cfg(windows)]
+            WindowEventLoop::WindowEvent {
+                window_id,
+                event: WindowEvent::Resized(_),
+                ..
+            } if window_id == window.id() => {
+                notify(&proxy, "maximized", json!(window.is_maximized()));
+            }
             WindowEventLoop::WindowEvent {
                 window_id,
                 event: WindowEvent::CloseRequested,
@@ -282,12 +328,45 @@ fn run() -> Result<()> {
                 Event::Call(mut c) => {
                     let id = c.id;
                     match c.cmd.as_str() {
+                        "appearanceImported" => reply(
+                            &proxy,
+                            id,
+                            fs::write(home.join("appearance-imported"), [])
+                                .map(|_| Value::Null)
+                                .map_err(Into::into),
+                        ),
+                        "window" => {
+                            use tao::window::ResizeDirection::*;
+                            match c.args[0].as_str().unwrap_or_default() {
+                                "close" => *flow = ControlFlow::Exit,
+                                "maximize" => window.set_maximized(!window.is_maximized()),
+                                "minimize" => window.set_minimized(true),
+                                "drag" => {
+                                    let _ = window.drag_window();
+                                }
+                                edge => {
+                                    let direction = match edge {
+                                        "n" => North,
+                                        "s" => South,
+                                        "e" => East,
+                                        "w" => West,
+                                        "ne" => NorthEast,
+                                        "nw" => NorthWest,
+                                        "se" => SouthEast,
+                                        "sw" => SouthWest,
+                                        _ => return,
+                                    };
+                                    let _ = window.drag_resize_window(direction);
+                                }
+                            }
+                            reply(&proxy, id, Ok(Value::Null));
+                        }
                         "ublock" | "extensions" | "addExtension" | "removeExtension" => {
                             reply(&proxy, id, extensions.command(&c, &window));
                         }
                         "checkUpdate" | "installUpdate" => {
                             if let Some(tx) = &updates {
-                                let _ = tx.try_send(if c.cmd == "checkUpdate" {
+                                let _ = tx.tx.try_send(if c.cmd == "checkUpdate" {
                                     update::Action::Check
                                 } else {
                                     update::Action::Install

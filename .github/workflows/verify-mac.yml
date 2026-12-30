@@ -60,7 +60,7 @@ jobs:
           cat build/smoke-result.json
           python3 -c 'import json; ok,data=json.load(open("build/smoke-result.json")); assert ok and data["updates"] and data["isolated"] and data["selection"]'
       - name: Confirm automatic download from the archived 2.0.1 app
-        if: inputs.live
+        if: inputs.live && inputs.version != '2.0.1'
         run: |
           set -euo pipefail
           mkdir old

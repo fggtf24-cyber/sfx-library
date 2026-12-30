@@ -25,6 +25,18 @@
   let mode = 'system';
   media.addEventListener('change', () => { if (mode === 'system') sfxEvent('themeChanged',media.matches); });
   const isMac = navigator.platform.startsWith('Mac');
+  window.sfxImportAppearance = prefs => {
+    try {
+      if (localStorage.getItem('appearance166')) return;
+      const defaults={theme:'system',lang:'auto',sideW:'250',bottomH:'230',sort:'name',vol:'80',zoom:'1',open:'[]'};
+      for (const [key,value] of Object.entries(prefs)) {
+        const current=localStorage.getItem(key);
+        if (current==null || current===defaults[key]) localStorage.setItem(key,value);
+      }
+      localStorage.setItem('appearance166','1');
+      call('appearanceImported');
+    } catch { /* storage unavailable during initial blank navigation */ }
+  };
   function upload(cmd,d) {
     const bytes = new Uint8Array(d.data);
     const blocks = [];
@@ -68,6 +80,44 @@
     if (typeof toast === 'function') toast(e.reason?.message || String(e.reason),5000);
   });
   document.addEventListener('DOMContentLoaded',()=>{
+    const bar=document.getElementById('titlebar');
+    const action=name=>call('window',name);
+    bar.addEventListener('mousedown',e=>{
+      if(e.button!==0 || e.target.closest('button'))return;
+      e.preventDefault();
+      action(e.detail===2 ? 'maximize' : 'drag');
+    });
+    if(!isMac){
+      const buttons=document.createElement('div');
+      buttons.className='caption-controls';
+      bar.appendChild(buttons);
+      const paths={minimize:'M0 5.5H10', maximize:'M.5 .5h9v9h-9z', restore:'M.5 2.5h7v7h-7zM2.5 2V.5h7v7H8',close:'M.5 .5L9.5 9.5M9.5 .5L.5 9.5'};
+      const labels=document.documentElement.lang==='ru' ? ['Свернуть','Развернуть','Закрыть','Восстановить'] : ['Minimize','Maximize','Close','Restore'];
+      for(const [index,name] of ['minimize','maximize','close'].entries()){
+        const button=document.createElement('button');
+        button.dataset.action=name;
+        button.setAttribute('aria-label',labels[index]);
+        button.innerHTML='<svg viewBox="0 0 10 10"><path d="'+paths[name]+'"/></svg>';
+        button.onclick=()=>action(name);
+        buttons.appendChild(button);
+      }
+      on('maximized')(max=>{
+        document.documentElement.classList.toggle('maximized',max);
+        const button=buttons.children[1];
+        button.setAttribute('aria-label',labels[max?3:1]);
+        button.querySelector('path').setAttribute('d',max?paths.restore:paths.maximize);
+      });
+      for(const dir of ['n','s','e','w','ne','nw','se','sw']){
+        const edge=document.createElement('div');
+        edge.className='win-edge';
+        const size=dir.length===2?'6px':'3px';
+        edge.style.cssText='cursor:'+dir+'-resize;top:'+(dir.includes('s')?'auto':'0')+
+          ';left:'+(dir.includes('e')?'auto':'0')+';right:0;bottom:0;width:'+
+          (/[ew]/.test(dir)?size:'auto')+';height:'+(/[ns]/.test(dir)?size:'auto');
+        edge.onmousedown=e=>{if(e.button===0){e.preventDefault();action(dir);}};
+        document.body.appendChild(edge);
+      }
+    }
     on('dragError')(msg => toast(msg, 4000));
     call('rescan');
   });
